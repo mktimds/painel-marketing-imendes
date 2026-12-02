@@ -214,6 +214,7 @@ main{padding:22px 28px 40px;min-width:0}
       <a href="#linkedin" data-s="linkedin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 10v7M8 7v.01M12 17v-4a2 2 0 0 1 4 0v4M12 10v7"/></svg><span>LinkedIn Ads</span><i class="dot" id="dot-linkedin"></i></a>
       <a href="#hubspot" data-s="hubspot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="16" cy="14" r="4"/><path d="M16 10V6M16 6a1.5 1.5 0 1 0 0-.01M12.8 11.6 5 6M5 6a1.5 1.5 0 1 0 0 .01M13 16.5l-3 2.5"/></svg><span>Marketing → Comercial</span><i class="dot" id="dot-hubspot"></i></a>
       <a href="#whatsapp" data-s="whatsapp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19l-4 1Z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-1 1c-1-.5-1.5-1-2-2l1-1-1-2L9 9.5Z"/></svg><span>WhatsApp</span><i class="dot" id="dot-wpp"></i></a>
+      <a href="#controle" data-s="controle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h10M4 18h6"/><path d="m15 17 2 2 4-4"/></svg><span>Controle de Leads</span></a>
       <a href="#fontes" data-s="fontes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 7H6a3 3 0 0 0 0 6h3M15 7h3a3 3 0 0 1 0 6h-3M8 10h8"/><path d="M12 17v4"/></svg><span>Integrações</span></a>
     </nav>
     <div class="sidefoot">Atualiza a cada <b>10 min</b><br>Próxima leitura em <b id="contagem">--:--</b></div>
@@ -394,6 +395,25 @@ function hubPeriodo(p) {
   o.ultimas.sort((a, b) => (b.em || '').localeCompare(a.em || '')); o.ultimas = o.ultimas.slice(0, 8);
   return o;
 }
+// Negócios que o Controle de Leads criou no funil de vendas, pela data de criação (envio ao vendedor)
+function controlePeriodo(p) {
+  const b = vivo(DADOS.hubspot) && DADOS.hubspot.controle_leads; if (!b || b.erro) return null;
+  const t = tab(b), o = {total: 0, ganho: 0, perdido: 0, andamento: 0, valorGanho: 0, porEtapa: {}, porCanal: {}, porEvento: {}, vend: {}};
+  for (const l of t.linhas) {
+    if (!dentro(l[t.i.criado], p)) continue;
+    const et = l[t.i.etapa], v = l[t.i.vendedor], canal = l[t.i.canal];
+    const x = o.vend[v] ??= {total: 0, andamento: 0, ganho: 0, perdido: 0, valor: 0};
+    o.total++; x.total++;
+    o.porEtapa[et] = (o.porEtapa[et] || 0) + 1;
+    o.porCanal[canal] = (o.porCanal[canal] || 0) + 1;
+    const ev = l[t.i.evento] || 'Sem evento'; o.porEvento[ev] = (o.porEvento[ev] || 0) + 1;
+    if (et === 'closedwon') { o.ganho++; x.ganho++; o.valorGanho += l[t.i.valor]; x.valor += l[t.i.valor]; }
+    else if (et === 'closedlost') { o.perdido++; x.perdido++; }
+    else { o.andamento++; x.andamento++; }
+  }
+  o.etapas = b.etapas;
+  return o;
+}
 function ga4Periodo(p) { const g = DADOS.ga4; return vivo(g) ? somar(g.diario, p, ['cliques']).cliques : null; }
 // Cliques no WhatsApp do site por mídia (origem/mídia da sessão no GA4): meta, google, linkedin, outras
 function ga4Midia(p) {
@@ -525,10 +545,46 @@ const SECOES = {
   linkedin: ['LinkedIn Ads', renderLinkedin],
   hubspot:  ['Marketing → Comercial (HubSpot)', renderHubspot],
   whatsapp: ['Leads do WhatsApp', renderWhatsapp],
+  controle: ['Controle de Leads × Painel', renderControle],
   fontes:   ['Integrações e fontes', renderFontes],
 };
 const ETAPA_NEG = 'Negócios no pré-vendas', ETAPA_SQL = 'Oportunidades qualificadas (SQL)';
 const NOTA_HUB = 'Contatos, negócios e SQL de cada mídia usam a origem original registrada no HubSpot. Leads cadastrados à mão (ex.: WhatsApp) ficam na aba WhatsApp.';
+
+function renderControle(p, c) {
+  const b = vivo(DADOS.hubspot) && DADOS.hubspot.controle_leads;
+  if (!b) return {html: aviso('Os negócios do Controle de Leads entram na próxima atualização do HubSpot.', 'info')};
+  if (b.erro) return {html: aviso(`Não consegui ler os negócios do Controle de Leads no HubSpot: ${esc(b.erro)}`)};
+  const o = controlePeriodo(p), oc = c ? controlePeriodo(c) : null, h = hubPeriodo(p);
+  let html = `<div class="grid g4">
+    ${kpi({rot:'Leads enviados aos vendedores', valor:o.total, classe:'destaque', sub: delta(o.total, oc?.total)})}
+    ${kpi({rot:'Em andamento', cor:'var(--meta)', valor:o.andamento, sub:'ainda no funil de vendas'})}
+    ${kpi({rot:'Ganhos', cor:'var(--yellow)', valor:o.ganho, sub:`${brl(o.valorGanho)} · taxa ${pct(div(o.ganho, o.ganho + o.perdido))} dos fechados`})}
+    ${kpi({rot:'Perdidos ou desqualificados', cor:'var(--hub)', valor:o.perdido})}
+  </div>`;
+  // ordem das etapas do funil de vendas, como no HubSpot
+  html += `<div class="grid g21">` + funil('Funil de vendas dos leads do Controle', o.etapas
+    .filter(([id]) => id !== 'closedlost')
+    .map(([id, nome], n, arr) => {
+      // quantos chegaram até esta etapa: os que estão nela ou numa etapa posterior (perdidos não contam)
+      const depois = arr.slice(n).map(([k]) => k);
+      return {tit: nome, val: Object.entries(o.porEtapa).filter(([k]) => depois.includes(k)).reduce((s, [, v]) => s + v, 0), unid: 'negócios'};
+    }), `Etapa atual no HubSpot dos negócios criados pelo Controle de Leads no período (cada etapa conta quem está nela ou já passou dela). Perdidos: ${int(o.perdido)}.`)
+    + `<div class="card"><h2>Por evento ou origem no Controle</h2>${rankSimples(ordenar(o.porEvento))}</div></div>`;
+  // batimento com o painel (pré-vendas) por canal de entrada
+  const canais = [...new Set([...Object.keys(o.porCanal), ...Object.keys(h?.sqlCanal || {})])].sort();
+  html += `<div class="card"><h2>Batimento com o painel <span class="tag">por canal de entrada</span></h2><div class="rolagem"><table class="tabela">
+    <thead><tr><th>Canal</th><th>SQL no pré-vendas (painel)</th><th>Enviados aos vendedores (Controle)</th><th>Diferença</th></tr></thead><tbody>
+    ${canais.map(k => { const a = h?.sqlCanal[k] || 0, v = o.porCanal[k] || 0;
+      return `<tr><td>${esc(k)}</td><td>${int(a)}</td><td>${int(v)}</td><td><b style="color:${v === a ? 'var(--green, #4cc38a)' : 'var(--orange)'}">${v - a > 0 ? '+' : ''}${int(v - a)}</b></td></tr>`; }).join('')}
+    <tr><td><b>Total</b></td><td><b>${int(h?.sql)}</b></td><td><b>${int(o.total)}</b></td><td><b>${o.total - (h?.sql || 0) > 0 ? '+' : ''}${int(o.total - (h?.sql || 0))}</b></td></tr>
+    </tbody></table></div><div style="margin-top:10px;font-size:11px;color:var(--subtle)">SQL = negócios do Pipeline de pré-vendas que entraram em “Lead qualificado (SQL)” no período. Enviados = negócios que o Controle de Leads criou no funil de vendas no período. Leads que estão só na triagem do Controle, ou que ele vinculou a um negócio que já existia, não aparecem aqui.</div></div>`;
+  html += `<div class="card"><h2>Por vendedor</h2><div class="rolagem"><table class="tabela">
+    <thead><tr><th>Vendedor</th><th>Recebidos</th><th>Em andamento</th><th>Ganhos</th><th>Perdidos</th><th>Valor ganho</th></tr></thead><tbody>
+    ${Object.entries(o.vend).sort((a, b) => b[1].total - a[1].total).map(([n, x]) => `<tr><td>${esc(n)}</td><td><b>${int(x.total)}</b></td><td>${int(x.andamento)}</td><td>${int(x.ganho)}</td><td>${int(x.perdido)}</td><td>${brl(x.valor)}</td></tr>`).join('') || '<tr><td colspan="6">Nenhum lead enviado no período.</td></tr>'}
+    </tbody></table></div></div>`;
+  return {html};
+}
 
 function avisoPixel(m) {
   if (!m || !m.site_descontado) return '';

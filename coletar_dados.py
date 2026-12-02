@@ -48,6 +48,7 @@ META_PIXEL_DIAS_INVALIDOS = ("2026-11-03", "2026-11-04")
 
 HUBSPOT_API = "https://api.hubapi.com"
 PIPELINE_PRE_VENDAS = "890773148"
+PIPELINE_VENDAS = "default"   # funil de vendas, onde o Controle de Leads cria os negócios
 ETAPAS_PRE_VENDAS = {
     "1343038266": "Lead recebido",
     "1343038268": "Contato realizado",
@@ -362,6 +363,36 @@ def coletar_hubspot(token, hist):
         ])
     negocios.sort(key=lambda x: (x[0] or "", x[2] or ""))
 
+    # negócios que o Controle de Leads (triagem → vendedores) cria no funil de vendas: a descrição
+    # começa com "Lead do Controle de Leads · <evento>". Os que ele só vinculou a um negócio já existente não têm essa marca.
+    controle = None
+    try:
+        aut = {"Authorization": f"Bearer {token}"}
+        donos = {o["id"]: (f'{o.get("firstName") or ""} {o.get("lastName") or ""}'.strip() or o.get("email") or o["id"])
+                 for o in http_json(f"{HUBSPOT_API}/crm/v3/owners?limit=500", headers=aut).get("results", [])}
+        # lista (não dicionário): no navegador, chaves numéricas como "1338444418" mudariam a ordem do funil
+        etapas_v = [[s["id"], s["label"]] for s in sorted(
+            http_json(f"{HUBSPOT_API}/crm/v3/pipelines/deals/{PIPELINE_VENDAS}", headers=aut).get("stages", []),
+            key=lambda s: s.get("displayOrder", 0))]
+        linhas_c = []
+        for d in hs_buscar(token, "deals", [{"filters": [
+                {"propertyName": "pipeline", "operator": "EQ", "value": PIPELINE_VENDAS},
+                {"propertyName": "description", "operator": "CONTAINS_TOKEN", "value": "*Controle de Leads*"}]}],
+                ["createdate", "dealstage", "hubspot_owner_id", "canal_de_entrada", "amount", "closedate", "description"]):
+            p = d["properties"]
+            primeira = (p.get("description") or "").split("\n")[0]
+            evento = primeira.split("·", 1)[1].strip() if "·" in primeira else ""
+            fechado = dia_local(p.get("closedate")) if p.get("dealstage") in ("closedwon", "closedlost") else None
+            linhas_c.append([dia_local(p.get("createdate")), p.get("dealstage"),
+                             donos.get(p.get("hubspot_owner_id"), "Sem vendedor"),
+                             p.get("canal_de_entrada") or "Sem canal preenchido", evento,
+                             r2(num(p.get("amount"))), fechado])
+        linhas_c.sort(key=lambda x: x[0] or "")
+        controle = {"etapas": etapas_v, "colunas": ["criado", "etapa", "vendedor", "canal", "evento", "valor", "fechado"],
+                    "linhas": linhas_c}
+    except RuntimeError as e:  # não derruba o resto do HubSpot
+        controle = {"erro": str(e)[:300]}
+
     return {
         "status": "ok",
         "fonte": "HubSpot CRM API (portal 51057163)",
@@ -372,6 +403,7 @@ def coletar_hubspot(token, hist):
                             "linhas": contatos},
         "negocios": {"colunas": ["criado", "etapa", "entrou_sql", "canal", "midia", "nome", "sql_em"],
                      "linhas": negocios},
+        "controle_leads": controle,
     }
 
 
