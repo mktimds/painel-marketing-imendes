@@ -390,7 +390,9 @@ function metaAnuncios(p, n = 6, ids = []) {
 }
 
 /* ---------- Google ---------- */
-const GCAMPOS = ['investimento','impressoes','cliques','conversoes'];
+const GCAMPOS = ['investimento','impressoes','cliques','conversoes','leads'];
+// leads = conversões de categoria lead (formulário, cotação, inscrição); dados antigos sem a coluna usam todas as conversões
+const gLeads = g => g.temLeads ? g.leads : g.conversoes;
 function googlePeriodo(p, ids = []) {
   const g = DADOS.google_ads;
   if (!ok(g)) return {indisp: g?.status === 'erro' ? `a última coleta falhou (${g.motivo})` : 'integração pendente'};
@@ -408,7 +410,7 @@ function googlePeriodo(p, ids = []) {
   // termos coletados antes de 02/12/2026 não têm a campanha: com filtro, só aparecem os que têm
   const tk = somar(ids.length && !g.termos_diario.colunas.includes('campanha') ? {colunas: g.termos_diario.colunas, linhas: []} : soCampanhas(g.termos_diario, 'campanha', ids), p, GCAMPOS, 'termo');
   const termos = Object.entries(tk.grupos).map(([termo, c]) => ({termo, ...c})).sort((a, b) => b.conversoes - a.conversoes || b.cliques - a.cliques).slice(0, 15);
-  return {...r.tot, campanhas, palavras, termos};
+  return {...r.tot, campanhas, palavras, termos, temLeads: g.campanhas_diario.colunas.includes('leads')};
 }
 
 /* ---------- HubSpot ---------- */
@@ -643,13 +645,13 @@ function renderGeral(p, c) {
   const gOk = !g.indisp;
   const inv = (m?.investimento || 0) + (gOk ? g.investimento : 0);
   const invC = c ? (mc?.investimento || 0) + (vivo(DADOS.google_ads) ? googlePeriodo(c).investimento || 0 : 0) : null;
-  const leads = (m?.resultados || 0) + (gOk ? g.conversoes : 0);
+  const leads = (m?.resultados || 0) + (gOk ? gLeads(g) : 0);
   let html = '';
   if (!gOk) html += aviso(`Google Ads fora da soma deste período: ${esc(g.indisp)}.`, 'info');
   html += avisoPixel(m);
   html += `<div class="grid g5">
     ${kpi({rot:'Investimento em mídia', valor: inv, fmt: brl, classe:'destaque', sub:`Meta ${brl(m?.investimento)} · Google ${gOk ? brl(g.investimento) : '—'} · LinkedIn —`})}
-    ${kpi({rot:'Leads e conversões', valor: leads, sub:`Meta ${int(m?.resultados)} · Google ${gOk ? dec(g.conversoes) : '—'} (conversões)`})}
+    ${kpi({rot:'Leads nas plataformas', valor: leads, sub:`Meta ${int(m?.resultados)} · Google ${gOk ? dec(gLeads(g)) : '—'} (formulários)`})}
     ${kpi({rot:'Contatos novos (HubSpot)', cor:'var(--hub)', valor: h?.contatos, sub: h ? delta(h.contatos, hc?.contatos) : ''})}
     ${kpi({rot:'Mãos levantadas (SQL)', cor:'var(--yellow)', valor: h?.sql, sub: h ? delta(h.sql, hc?.sql) : ''})}
     ${kpi({rot:'Investimento ÷ SQL', valor: h?.sql ? div(inv, h.sql) : null, fmt: brl, sub:'todas as origens de SQL'})}
@@ -659,7 +661,7 @@ function renderGeral(p, c) {
     {tit:'Impressões', val: (m?.impressoes || 0) + (gOk ? g.impressoes : 0), det:`Meta ${int(m?.impressoes)} · Google ${gOk ? int(g.impressoes) : '—'} · LinkedIn —`},
     {tit:'Alcance', val: m?.alcance ?? null, det: m ? alcanceDet(m) : ''},
     {tit:'Cliques', val: (m?.cliques || 0) + (gOk ? g.cliques : 0), det:`Cliques no link Meta ${int(m?.cliques)} · Cliques Google ${gOk ? int(g.cliques) : '—'}`},
-    {tit:'Leads e conversões nas plataformas', val: leads, det:`Formulário ${int(m?.formulario)} · Conversas WhatsApp ${int(m?.conversas)} · Site ${int(m?.site)} · Conversões Google ${gOk ? dec(g.conversoes) : '—'}`},
+    {tit:'Leads nas plataformas', val: leads, det:`Formulário ${int(m?.formulario)} · Conversas WhatsApp ${int(m?.conversas)} · Site ${int(m?.site)} · Leads Google ${gOk ? dec(gLeads(g)) : '—'} (sem as inscrições no YouTube)`},
     {tit:'Contatos no HubSpot vindos de mídia paga', val: pag, unid:'contatos', det: h ? `Meta ${int(h.porMidia.meta)} · Google ${int(h.porMidia.google)} · LinkedIn ${int(h.porMidia.linkedin)}` : 'HubSpot pendente'},
     {tit: ETAPA_NEG, val: h ? h.negMidia.meta + h.negMidia.google + h.negMidia.linkedin : null, unid:'negócios', det:'de contatos com origem em mídia paga'},
     {tit: ETAPA_SQL, val: h ? h.sqlMidia.meta + h.sqlMidia.google + h.sqlMidia.linkedin : null, unid:'SQL', det:`mãos levantadas para o comercial · total de todas as origens: ${int(h?.sql)}`},
@@ -695,19 +697,19 @@ function renderGoogle(p, c) {
     ${kpi({rot:'Impressões', valor:g.impressoes, sub: gc ? delta(g.impressoes, gc.impressoes) : ''})}
     ${kpi({rot:'Cliques', valor:g.cliques, sub:`CTR ${pct(div(g.cliques, g.impressoes), 2)}`})}
     ${kpi({rot:'CPC médio', valor:div(g.investimento, g.cliques), fmt:brl})}
-    ${kpi({rot:'Conversões', valor:g.conversoes, fmt:dec, sub:`Custo por conversão ${brl(div(g.investimento, g.conversoes))}`})}
+    ${kpi({rot:'Leads (formulários)', valor:gLeads(g), fmt:dec, sub:`Custo por lead ${brl(div(g.investimento, gLeads(g)))}${g.temLeads ? ` · + ${dec(g.conversoes - g.leads)} de engajamento (YouTube)` : ''}`})}
   </div>`;
   html += `<div class="grid g2">` + funil('Funil do Google Ads', [
     {tit:'Impressões', val:g.impressoes},
     {tit:'Cliques', val:g.cliques, det:`CPC médio ${brl(div(g.investimento, g.cliques))} · ${wppSite(ga4Midia(p), 'google')}`},
-    {tit:'Conversões (como o Google Ads conta)', val:g.conversoes, fmt:dec, unid:'conversões', det:'em Demand Gen/YouTube podem incluir engajamento'},
+    {tit:'Leads (formulários)', val:gLeads(g), fmt:dec, unid:'leads', det: g.temLeads ? `fora: ${dec(g.conversoes - g.leads)} conversões de engajamento (inscrições no YouTube), que o Google também chama de conversão` : 'inclui engajamento do YouTube (dado antigo)'},
     {tit:'Contatos no HubSpot (pesquisa paga)', unid:'contatos', ...etapaHub(h?.porMidia.google ?? null, '', f)},
     {tit: ETAPA_NEG, unid:'negócios', ...etapaHub(h?.negMidia.google ?? null, '', f)},
     {tit: ETAPA_SQL, unid:'SQL', ...etapaHub(h?.sqlMidia.google ?? null, 'mãos levantadas com origem Google', f)},
   ], NOTA_HUB) + `<div class="card"><h2>Palavras-chave com mais resultado <span class="tag">cliques e conversões</span></h2>${rankPalavras(g.palavras.slice(0, 10))}</div></div>`;
   html += `<div class="card"><h2>Campanhas <span class="tag">${g.campanhas.length} com veiculação</span></h2><div class="rolagem"><table class="tabela">
-    <thead><tr><th>Campanha</th><th>Tipo</th><th>Invest.</th><th>Impr.</th><th>Cliques</th><th>CTR</th><th>Conv.</th><th>Custo/conv.</th></tr></thead><tbody>
-    ${g.campanhas.map(k => `<tr><td><span class="nome" title="${esc(k.nome)}">${esc(k.nome)}</span></td><td>${esc(k.tipo || '')}</td><td>${brl(k.investimento)}</td><td>${int(k.impressoes)}</td><td>${int(k.cliques)}</td><td>${pct(div(k.cliques, k.impressoes), 2)}</td><td>${dec(k.conversoes)}</td><td>${brl(div(k.investimento, k.conversoes))}</td></tr>`).join('')}
+    <thead><tr><th>Campanha</th><th>Tipo</th><th>Invest.</th><th>Impr.</th><th>Cliques</th><th>CTR</th><th>Leads</th><th>Custo/lead</th><th>Engaj.</th></tr></thead><tbody>
+    ${g.campanhas.map(k => `<tr><td><span class="nome" title="${esc(k.nome)}">${esc(k.nome)}</span></td><td>${esc(k.tipo || '')}</td><td>${brl(k.investimento)}</td><td>${int(k.impressoes)}</td><td>${int(k.cliques)}</td><td>${pct(div(k.cliques, k.impressoes), 2)}</td><td>${dec(gLeads({...k, temLeads: g.temLeads}))}</td><td>${brl(div(k.investimento, gLeads({...k, temLeads: g.temLeads})))}</td><td>${g.temLeads ? dec(k.conversoes - k.leads) : '—'}</td></tr>`).join('')}
     </tbody></table></div></div>`;
   html += `<div class="card"><h2>Todas as palavras-chave <span class="tag">${g.palavras.length} com impressões</span></h2><div class="rolagem"><table class="tabela">
     <thead><tr><th>Palavra-chave</th><th>Invest.</th><th>Impressões</th><th>Cliques</th><th>CTR</th><th>CPC</th><th>Conversões</th></tr></thead><tbody>

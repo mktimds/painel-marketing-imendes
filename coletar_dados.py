@@ -78,6 +78,9 @@ GA4_EVENTO_WHATSAPP = os.environ.get("GA4_EVENTO_WHATSAPP", "contact_link_click"
 GA4_TIPO_WHATSAPP = os.environ.get("GA4_TIPO_WHATSAPP", "whatsapp")
 # Desde 09/09/2026 o Google não usa mais developer token: o nível de acesso é do projeto do Google Cloud
 # (painel-marketing-imendes). GADS_DEVELOPER_TOKEN continua aceito só se existir.
+# categorias de ação de conversão que são lead (o resto, como ENGAGEMENT do YouTube, é engajamento)
+GADS_CATEGORIAS_LEAD = {"SUBMIT_LEAD_FORM", "REQUEST_QUOTE", "SIGNUP", "CONTACT", "BOOK_APPOINTMENT",
+                        "PHONE_CALL_LEAD", "QUALIFIED_LEAD", "CONVERTED_LEAD", "IMPORTED_LEAD", "PURCHASE"}
 GADS_API_VERSION = os.environ.get("GADS_API_VERSION", "v26")
 GADS_CONTA_PADRAO = "7591296003"  # conta iMendes 759-129-6003 (não é segredo)
 
@@ -460,6 +463,17 @@ def coletar_google_ads(hist):
         nomes[c["id"]] = {"nome": c["name"], "tipo": c.get("advertisingChannelType")}
         campanhas.append([l["segments"]["date"], c["id"]] + met(l["metrics"]))
 
+    # "Conversões" do Google misturam leads com engajamento (inscrições no YouTube = 99% em 11/2026):
+    # separa as de categoria de lead por campanha e dia
+    leads = {}
+    for l in gads_query(acesso, "SELECT segments.date, campaign.id, segments.conversion_action_category, metrics.conversions "
+                                f"FROM campaign WHERE {quando} AND metrics.conversions > 0"):
+        if l["segments"]["conversionActionCategory"] in GADS_CATEGORIAS_LEAD:
+            k = (l["segments"]["date"], l["campaign"]["id"])
+            leads[k] = leads.get(k, 0) + num(l["metrics"]["conversions"])
+    for c in campanhas:
+        c.append(round(leads.get((c[0], c[1]), 0), 2))
+
     palavras = []
     for l in gads_query(acesso, "SELECT segments.date, ad_group_criterion.keyword.text, "
                                 f"campaign.id, {m} FROM keyword_view WHERE {quando} AND metrics.impressions > 0"):
@@ -473,7 +487,7 @@ def coletar_google_ads(hist):
 
     col = ["investimento", "impressoes", "cliques", "conversoes"]
     return {"status": "ok", "fonte": "Google Ads API (conta 759-129-6003)", "campanhas_nomes": nomes,
-            "campanhas_diario": {"colunas": ["data", "id"] + col, "linhas": campanhas},
+            "campanhas_diario": {"colunas": ["data", "id"] + col + ["leads"], "linhas": campanhas},
             "palavras_diario": {"colunas": ["data", "palavra", "campanha"] + col, "linhas": palavras},
             "termos_diario": {"colunas": ["data", "termo", "campanha"] + col, "linhas": termos}}
 
