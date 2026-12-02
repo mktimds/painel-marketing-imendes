@@ -90,6 +90,14 @@ main{padding:22px 28px 40px;min-width:0}
 @keyframes entra{to{opacity:1;transform:none}}
 .card::before{content:"";position:absolute;inset:0 0 auto 0;height:1px;background:linear-gradient(90deg,transparent,rgba(255,255,255,.18),transparent)}
 .card h2{font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:12px;display:flex;align-items:center;gap:8px}
+.filtro{padding:12px 16px;margin-bottom:16px}
+.filtro summary{cursor:pointer;font-size:13px;color:var(--muted);list-style:none;display:flex;gap:8px;align-items:center}
+.filtro summary::-webkit-details-marker{display:none}
+.filtro summary b{color:var(--text,#fff)}
+.filtro-lista{max-height:260px;overflow:auto;margin:12px 0 8px;display:grid;gap:6px}
+.filtro-lista label{display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer}
+.filtro-lista input{margin-top:2px;accent-color:var(--yellow)}
+.filtro button{font:500 12px Inter;background:none;border:1px solid var(--line);color:var(--muted);border-radius:8px;padding:6px 10px;cursor:pointer}
 .card h2 .tag{margin-left:auto;text-transform:none;letter-spacing:0;font:500 11px Inter;color:var(--subtle)}
 .kpi .rot{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-weight:600;display:flex;align-items:center;gap:8px}
 .kpi .rot i{width:8px;height:8px;border-radius:2px;display:inline-block}
@@ -325,20 +333,57 @@ function somar(t, p, campos, chave) {   // soma no período; com chave, agrupa
 }
 function porDia(t, p, campo) { const m = {}; const {i, linhas} = tab(t); for (const l of linhas) if (dentro(l[i.data], p)) m[l[i.data]] = (m[l[i.data]] || 0) + (l[i[campo]] || 0); return dias(p).map(d => m[d] || 0); }
 
+/* ---------- filtro de campanhas (abas Meta e Google) ---------- */
+let FILTRO = {meta: [], google: []}, FILTRO_ABERTO = null;
+try { Object.assign(FILTRO, JSON.parse(localStorage.getItem('painel-campanhas') || '{}')); } catch (e) {}
+function soCampanhas(t, campo, ids) {   // mesma tabela, só com as linhas das campanhas escolhidas
+  if (!ids?.length || !t || !t.colunas.includes(campo)) return t;
+  const n = t.colunas.indexOf(campo), sel = new Set(ids.map(String));
+  return {colunas: t.colunas, linhas: t.linhas.filter(l => sel.has(String(l[n])))};
+}
+function seletorCampanhas(plat, campanhas, nomes) {
+  const ids = FILTRO[plat], sel = new Set(ids);
+  // campanhas com veiculação no período + as já marcadas (mesmo que não tenham rodado agora)
+  const lista = [...campanhas.map(c => [String(c.id), c.nome]), ...ids.filter(id => !campanhas.some(c => String(c.id) === id)).map(id => [id, nomes(id)])];
+  const resumo = ids.length ? `${ids.length} selecionada${ids.length > 1 ? 's' : ''}` : 'todas';
+  return `<details class="card filtro" data-filtro="${plat}" ${FILTRO_ABERTO === plat ? 'open' : ''}>
+    <summary>Campanhas: <b>${resumo}</b> <span style="color:var(--subtle)">· clique para escolher</span></summary>
+    <div class="filtro-lista">${lista.map(([id, nome]) => `<label><input type="checkbox" data-fc="${plat}" value="${esc(id)}" ${sel.has(id) ? 'checked' : ''}> ${esc(nome)}</label>`).join('') || '<span style="color:var(--subtle)">Nenhuma campanha com veiculação no período.</span>'}</div>
+    ${ids.length ? `<button type="button" data-fc-limpar="${plat}">Mostrar todas as campanhas</button>` : ''}
+  </details>`;
+}
+function salvarFiltro(plat, ids) {
+  FILTRO[plat] = ids; FILTRO_ABERTO = plat;
+  try { localStorage.setItem('painel-campanhas', JSON.stringify(FILTRO)); } catch (e) {}
+  desenhar();
+}
+document.getElementById('conteudo').addEventListener('change', e => {
+  const cb = e.target.closest('input[data-fc]'); if (!cb) return;
+  const plat = cb.dataset.fc;
+  salvarFiltro(plat, [...document.querySelectorAll(`input[data-fc="${plat}"]:checked`)].map(i => i.value));
+});
+document.getElementById('conteudo').addEventListener('click', e => {
+  const b = e.target.closest('[data-fc-limpar]'); if (b) salvarFiltro(b.dataset.fcLimpar, []);
+});
+// o HubSpot não guarda a campanha: com filtro, as etapas do CRM ficam sem número
+const SEM_CAMPANHA_HUB = 'o HubSpot não registra a campanha; aparece com “todas” as campanhas';
+function etapaHub(val, det, filtrado) { return filtrado ? {val: null, det: SEM_CAMPANHA_HUB} : {val, det}; }
+
 /* ---------- Meta ---------- */
 const MCAMPOS = ['investimento','impressoes','cliques','formulario','site','conversas','site_descontado'];
-function metaPeriodo(p) {
+function metaPeriodo(p, ids = []) {
   const m = DADOS.meta; if (!vivo(m)) return null;
-  const r = somar(m.campanhas_diario, p, MCAMPOS, 'id');
+  const r = somar(soCampanhas(m.campanhas_diario, 'id', ids), p, MCAMPOS, 'id');
   const t = r.tot; t.resultados = t.formulario + t.site + t.conversas;
-  const k = presetDe(p); t.alcance = k && m.alcance?.[k] != null ? m.alcance[k] : null;
+  // alcance é de pessoas únicas da conta: não dá para separar por campanha
+  const k = presetDe(p); t.alcance = !ids.length && k && m.alcance?.[k] != null ? m.alcance[k] : null;
   t.campanhas = Object.entries(r.grupos).map(([id, g]) => ({id, nome: m.campanhas_nomes[id] || id, ...g, resultados: g.formulario + g.site + g.conversas}))
     .filter(c => c.investimento > 0 || c.impressoes > 0).sort((a, b) => b.investimento - a.investimento);
   return t;
 }
-function metaAnuncios(p, n = 6) {
-  const m = DADOS.meta, r = somar(m.anuncios_diario, p, MCAMPOS, 'id');
-  return Object.entries(r.grupos).map(([id, g]) => {
+function metaAnuncios(p, n = 6, ids = []) {
+  const m = DADOS.meta, r = somar(m.anuncios_diario, p, MCAMPOS, 'id'), sel = new Set(ids.map(String));
+  return Object.entries(r.grupos).filter(([id]) => !sel.size || sel.has(String(m.anuncios[id]?.campanha))).map(([id, g]) => {
     const info = m.anuncios[id] || {}, res = g.formulario + g.site + g.conversas;
     return {id, ...g, ...info, campanhaNome: m.campanhas_nomes[info.campanha] || '', resultados: res, cpr: div(g.investimento, res), ctr: div(g.cliques, g.impressoes)};
   }).filter(a => a.resultados > 0 && a.investimento >= 20).sort((a, b) => b.resultados - a.resultados || a.cpr - b.cpr).slice(0, n);
@@ -346,7 +391,7 @@ function metaAnuncios(p, n = 6) {
 
 /* ---------- Google ---------- */
 const GCAMPOS = ['investimento','impressoes','cliques','conversoes'];
-function googlePeriodo(p) {
+function googlePeriodo(p, ids = []) {
   const g = DADOS.google_ads;
   if (!ok(g)) return {indisp: g?.status === 'erro' ? `a última coleta falhou (${g.motivo})` : 'integração pendente'};
   if (g.status === 'snapshot') {
@@ -354,13 +399,14 @@ function googlePeriodo(p) {
       return {indisp: `a cópia manual só cobre ${dBR(g.periodo.inicio)} a ${dBRa(g.periodo.fim)}`};
     return {...g.resumo, campanhas: g.campanhas, palavras: g.palavras_chave, termos: [], snapshot: true};
   }
-  const r = somar(g.campanhas_diario, p, GCAMPOS, 'id');
+  const r = somar(soCampanhas(g.campanhas_diario, 'id', ids), p, GCAMPOS, 'id');
   const campanhas = Object.entries(r.grupos).map(([id, c]) => ({id, nome: g.campanhas_nomes[id]?.nome || id, tipo: g.campanhas_nomes[id]?.tipo, ...c, custo_por_conversao: div(c.investimento, c.conversoes)}))
     .filter(c => c.impressoes > 0).sort((a, b) => b.investimento - a.investimento);
-  const pk = somar(g.palavras_diario, p, GCAMPOS, 'palavra');
+  const pk = somar(soCampanhas(g.palavras_diario, 'campanha', ids), p, GCAMPOS, 'palavra');
   const palavras = Object.entries(pk.grupos).map(([palavra, c]) => ({palavra, ...c, cpc: div(c.investimento, c.cliques)}))
     .filter(c => c.impressoes > 0).sort((a, b) => b.conversoes - a.conversoes || b.cliques - a.cliques);
-  const tk = somar(g.termos_diario, p, GCAMPOS, 'termo');
+  // termos coletados antes de 02/12/2026 não têm a campanha: com filtro, só aparecem os que têm
+  const tk = somar(ids.length && !g.termos_diario.colunas.includes('campanha') ? {colunas: g.termos_diario.colunas, linhas: []} : soCampanhas(g.termos_diario, 'campanha', ids), p, GCAMPOS, 'termo');
   const termos = Object.entries(tk.grupos).map(([termo, c]) => ({termo, ...c})).sort((a, b) => b.conversoes - a.conversoes || b.cliques - a.cliques).slice(0, 15);
   return {...r.tot, campanhas, palavras, termos};
 }
@@ -590,7 +636,7 @@ function avisoPixel(m) {
   if (!m || !m.site_descontado) return '';
   return aviso(`<b>${int(m.site_descontado)} leads de pixel descontados</b> (03 e 04/11/2026). ${esc(DADOS.meta.pixel_aviso)} O número real de inscritos do Aulão está no HubSpot.`);
 }
-function alcanceDet(m) { return m.alcance == null ? 'disponível só nos períodos prontos (botão Período)' : `Meta · ${esc(DADOS.meta.alcance_obs)}`; }
+function alcanceDet(m, filtrado) { return filtrado ? 'pessoas únicas da conta: não dá para separar por campanha' : m.alcance == null ? 'disponível só nos períodos prontos (botão Período)' : `Meta · ${esc(DADOS.meta.alcance_obs)}`; }
 
 function renderGeral(p, c) {
   const m = metaPeriodo(p), mc = c && metaPeriodo(c), g = googlePeriodo(p), h = hubPeriodo(p), hc = c && hubPeriodo(c);
@@ -636,13 +682,14 @@ function renderGeral(p, c) {
 }
 
 function renderGoogle(p, c) {
-  const g = googlePeriodo(p), h = hubPeriodo(p);
+  const ids = FILTRO.google, f = ids.length > 0, g = googlePeriodo(p, ids), h = hubPeriodo(p);
   if (g.indisp) return {html: aviso(`Google Ads: ${esc(g.indisp)}.${DADOS.google_ads?.status === 'snapshot' ? ' Escolha esse período no botão Período para ver a cópia.' : ' Veja a aba Integrações.'}`, 'info')
     + funil('Funil do Google Ads', [{tit:'Impressões', val:null}, {tit:'Cliques', val:null}, {tit:'Conversões', val:null},
       {tit:'Contatos no HubSpot (pesquisa paga)', val: h?.porMidia.google ?? null, unid:'contatos'},
       {tit: ETAPA_NEG, val: h?.negMidia.google ?? null, unid:'negócios'}, {tit: ETAPA_SQL, val: h?.sqlMidia.google ?? null, unid:'SQL'}], NOTA_HUB)};
-  const gc = c && vivo(DADOS.google_ads) ? googlePeriodo(c) : null;
+  const gc = c && vivo(DADOS.google_ads) ? googlePeriodo(c, ids) : null;
   let html = g.snapshot ? aviso(`<b>Cópia manual.</b> ${esc(DADOS.google_ads.aviso)}`) : '';
+  if (!g.snapshot) html += seletorCampanhas('google', googlePeriodo(p).campanhas, id => DADOS.google_ads.campanhas_nomes[id]?.nome || id);
   html += `<div class="grid g5">
     ${kpi({rot:'Investimento', valor:g.investimento, fmt:brl, classe:'destaque', sub: gc ? delta(g.investimento, gc.investimento) : 'Conta 759-129-6003'})}
     ${kpi({rot:'Impressões', valor:g.impressoes, sub: gc ? delta(g.impressoes, gc.impressoes) : ''})}
@@ -654,9 +701,9 @@ function renderGoogle(p, c) {
     {tit:'Impressões', val:g.impressoes},
     {tit:'Cliques', val:g.cliques, det:`CPC médio ${brl(div(g.investimento, g.cliques))} · ${wppSite(ga4Midia(p), 'google')}`},
     {tit:'Conversões (como o Google Ads conta)', val:g.conversoes, fmt:dec, unid:'conversões', det:'em Demand Gen/YouTube podem incluir engajamento'},
-    {tit:'Contatos no HubSpot (pesquisa paga)', val: h?.porMidia.google ?? null, unid:'contatos'},
-    {tit: ETAPA_NEG, val: h?.negMidia.google ?? null, unid:'negócios'},
-    {tit: ETAPA_SQL, val: h?.sqlMidia.google ?? null, unid:'SQL', det:'mãos levantadas com origem Google'},
+    {tit:'Contatos no HubSpot (pesquisa paga)', unid:'contatos', ...etapaHub(h?.porMidia.google ?? null, '', f)},
+    {tit: ETAPA_NEG, unid:'negócios', ...etapaHub(h?.negMidia.google ?? null, '', f)},
+    {tit: ETAPA_SQL, unid:'SQL', ...etapaHub(h?.sqlMidia.google ?? null, 'mãos levantadas com origem Google', f)},
   ], NOTA_HUB) + `<div class="card"><h2>Palavras-chave com mais resultado <span class="tag">cliques e conversões</span></h2>${rankPalavras(g.palavras.slice(0, 10))}</div></div>`;
   html += `<div class="card"><h2>Campanhas <span class="tag">${g.campanhas.length} com veiculação</span></h2><div class="rolagem"><table class="tabela">
     <thead><tr><th>Campanha</th><th>Tipo</th><th>Invest.</th><th>Impr.</th><th>Cliques</th><th>CTR</th><th>Conv.</th><th>Custo/conv.</th></tr></thead><tbody>
@@ -673,8 +720,9 @@ function renderGoogle(p, c) {
 
 function renderMeta(p, c) {
   if (!vivo(DADOS.meta)) return {html: pendente(DADOS.meta, 'Meta Ads')};
-  const m = metaPeriodo(p), mc = c ? metaPeriodo(c) : null, h = hubPeriodo(p);
-  let html = avisoPixel(m);
+  const ids = FILTRO.meta, f = ids.length > 0;
+  const m = metaPeriodo(p, ids), mc = c ? metaPeriodo(c, ids) : null, h = hubPeriodo(p);
+  let html = seletorCampanhas('meta', metaPeriodo(p).campanhas, id => DADOS.meta.campanhas_nomes[id] || id) + avisoPixel(m);
   html += `<div class="grid g4">
     ${kpi({rot:'Investimento', valor:m.investimento, fmt:brl, classe:'destaque', sub: delta(m.investimento, mc?.investimento)})}
     ${kpi({rot:'Resultados', cor:'var(--yellow)', valor:m.resultados, sub: delta(m.resultados, mc?.resultados)})}
@@ -683,23 +731,23 @@ function renderMeta(p, c) {
   </div>`;
   html += `<div class="grid g21">` + funil('Funil do Meta Ads', [
     {tit:'Impressões', val:m.impressoes, det:`CPM ${brl(div(m.investimento, m.impressoes) * 1000)}`},
-    {tit:'Alcance', val:m.alcance, det: alcanceDet(m)},
-    {tit:'Cliques no link', val:m.cliques, det:`CPC ${brl(div(m.investimento, m.cliques))} · ${wppSite(ga4Midia(p), 'meta')}`},
+    {tit:'Alcance', val:m.alcance, det: alcanceDet(m, f)},
+    {tit:'Cliques no link', val:m.cliques, det:`CPC ${brl(div(m.investimento, m.cliques))} · ${f ? 'cliques no WhatsApp do site: só com todas as campanhas' : wppSite(ga4Midia(p), 'meta')}`},
     {tit:'Leads', val:m.resultados, unid:'leads', det:`Formulário ${int(m.formulario)} · Conversas WhatsApp ${int(m.conversas)} · Site (pixel) ${int(m.site)} · dado da plataforma`},
-    {tit:'Contatos no HubSpot (origem Meta)', val: h?.porMidia.meta ?? null, unid:'contatos', det:'Facebook/Instagram pagos como origem original'},
-    {tit: ETAPA_NEG, val: h?.negMidia.meta ?? null, unid:'negócios'},
-    {tit: ETAPA_SQL, val: h?.sqlMidia.meta ?? null, unid:'SQL', det:'mãos levantadas com origem Meta'},
+    {tit:'Contatos no HubSpot (origem Meta)', unid:'contatos', ...etapaHub(h?.porMidia.meta ?? null, 'Facebook/Instagram pagos como origem original', f)},
+    {tit: ETAPA_NEG, unid:'negócios', ...etapaHub(h?.negMidia.meta ?? null, '', f)},
+    {tit: ETAPA_SQL, unid:'SQL', ...etapaHub(h?.sqlMidia.meta ?? null, 'mãos levantadas com origem Meta', f)},
   ], NOTA_HUB) + `<div class="grid" style="align-content:start">
       <div class="card"><h2>Leads por tipo</h2><div class="chart-box baixo"><canvas id="c-meta-tipo"></canvas></div></div>
       <div class="card"><h2>Investimento e leads por dia</h2><div class="chart-box baixo"><canvas id="c-meta"></canvas></div></div>
     </div></div>`;
-  html += `<div class="card"><h2>Anúncios que mais se destacaram <span class="tag">por leads · gasto mínimo R$ 20</span></h2>${cardsAnuncios(metaAnuncios(p, 6))}</div>`;
+  html += `<div class="card"><h2>Anúncios que mais se destacaram <span class="tag">por leads · gasto mínimo R$ 20</span></h2>${cardsAnuncios(metaAnuncios(p, 6, ids))}</div>`;
   html += `<div class="card"><h2>Campanhas <span class="tag">${m.campanhas.length} com veiculação</span></h2><div class="rolagem"><table class="tabela">
     <thead><tr><th>Campanha</th><th>Invest.</th><th>Impressões</th><th>CTR</th><th>Formulário</th><th>Conversas</th><th>Site</th><th>Leads</th><th>Custo/lead</th></tr></thead><tbody>
     ${m.campanhas.map(k => `<tr><td><span class="nome" title="${esc(k.nome)}">${esc(k.nome)}</span></td><td>${brl(k.investimento)}</td><td>${int(k.impressoes)}</td><td>${pct(div(k.cliques, k.impressoes), 2)}</td><td>${int(k.formulario)}</td><td>${int(k.conversas)}</td><td>${int(k.site)}${k.site_descontado ? ` <span title="${int(k.site_descontado)} descontados de 03–04/11" style="color:var(--orange)">*</span>` : ''}</td><td><b>${int(k.resultados)}</b></td><td>${brl(div(k.investimento, k.resultados))}</td></tr>`).join('')}
     </tbody></table></div></div>`;
   return {html, depois() {
-    const t = DADOS.meta.campanhas_diario, inv = porDia(t, p, 'investimento');
+    const t = soCampanhas(DADOS.meta.campanhas_diario, 'id', ids), inv = porDia(t, p, 'investimento');
     const res = dias(p).map((d, i) => porDia(t, {inicio:d, fim:d}, 'formulario')[0] + porDia(t, {inicio:d, fim:d}, 'site')[0] + porDia(t, {inicio:d, fim:d}, 'conversas')[0]);
     grafico('c-meta', {data:{labels: dias(p).map(dBR), datasets:[
       {type:'bar', label:'Investimento', data: inv, backgroundColor:'rgba(79,134,214,.55)', borderRadius:5, yAxisID:'y', moeda:true},

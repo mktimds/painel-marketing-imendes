@@ -467,15 +467,15 @@ def coletar_google_ads(hist):
                          l["campaign"]["id"]] + met(l["metrics"]))
 
     termos = []
-    for l in gads_query(acesso, "SELECT segments.date, search_term_view.search_term, "
+    for l in gads_query(acesso, "SELECT segments.date, search_term_view.search_term, campaign.id, "
                                 f"{m} FROM search_term_view WHERE {quando} AND metrics.clicks > 0"):
-        termos.append([l["segments"]["date"], l["searchTermView"]["searchTerm"]] + met(l["metrics"]))
+        termos.append([l["segments"]["date"], l["searchTermView"]["searchTerm"], l["campaign"]["id"]] + met(l["metrics"]))
 
     col = ["investimento", "impressoes", "cliques", "conversoes"]
     return {"status": "ok", "fonte": "Google Ads API (conta 759-129-6003)", "campanhas_nomes": nomes,
             "campanhas_diario": {"colunas": ["data", "id"] + col, "linhas": campanhas},
             "palavras_diario": {"colunas": ["data", "palavra", "campanha"] + col, "linhas": palavras},
-            "termos_diario": {"colunas": ["data", "termo"] + col, "linhas": termos}}
+            "termos_diario": {"colunas": ["data", "termo", "campanha"] + col, "linhas": termos}}
 
 
 # --------------------------------------------------------------------------- GA4
