@@ -14,7 +14,7 @@ concurrency:
 jobs:
   atualizar:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -35,7 +35,7 @@ jobs:
           URL=$(limpa DASH_UPLOAD_URL "$DASH_UPLOAD_URL")
           USR=$(limpa DASH_UPLOAD_USER "$DASH_UPLOAD_USER")
           PAS=$(limpa DASH_UPLOAD_PASS "$DASH_UPLOAD_PASS")
-          if [ -n "$URL" ] && curl -sS --fail --ssl-reqd --user "$USR:$PAS" "$URL" -o dados.json; then
+          if [ -n "$URL" ] && curl -sS --fail --ssl-reqd --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 5 --retry-all-errors --user "$USR:$PAS" "$URL" -o dados.json; then
             echo "dados.json anterior baixado ($(wc -c < dados.json) bytes)"
           else
             rm -f dados.json; echo "sem dados.json anterior"
@@ -65,6 +65,6 @@ jobs:
           USR=$(limpa DASH_UPLOAD_USER "$DASH_UPLOAD_USER")
           PAS=$(limpa DASH_UPLOAD_PASS "$DASH_UPLOAD_PASS")
           echo "Destino: $URL · usuário com ${#USR} caracteres · senha com ${#PAS} caracteres"
-          curl -sS --fail --ftp-create-dirs --ssl-reqd --user "$USR:$PAS" -T dados.json "$URL"
+          curl -sS --fail --ftp-create-dirs --ssl-reqd --connect-timeout 15 --max-time 60 --retry 3 --retry-delay 10 --retry-all-errors --user "$USR:$PAS" -T dados.json "$URL"
           # Páginas fixas da pasta (vão junto, para ficarem sempre iguais às do repositório)
-          for f in index.html gerador-utm.html; do curl -sS --fail --ssl-reqd --user "$USR:$PAS" -T "$f" "${URL%/*}/$f"; done
+          for f in index.html gerador-utm.html; do curl -sS --fail --ssl-reqd --connect-timeout 15 --max-time 60 --retry 3 --retry-delay 10 --retry-all-errors --user "$USR:$PAS" -T "$f" "${URL%/*}/$f"; done
